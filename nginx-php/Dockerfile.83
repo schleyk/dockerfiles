@@ -184,12 +184,18 @@ RUN NB_CORES=${BUILD_CORES-$(getconf _NPROCESSORS_CONF)} \
 
 ### Source verification: valid signature AND signer in the pinned fingerprint list
  && export GNUPGHOME="$(mktemp -d)" \
- && for k in pluknet arut thresh sb; do wget -q https://nginx.org/keys/$k.key -O - | gpg -q --import; done \
- && wget -q https://www.php.net/distributions/php-keyring.gpg -O - | gpg -q --import \
- && wget -q https://ftp.gnu.org/gnu/gnu-keyring.gpg -O - | gpg -q --import \
+ && mkdir -p /tmp/keys \
+ && for k in pluknet arut thresh sb; do wget -q https://nginx.org/keys/$k.key -O /tmp/keys/nginx-$k.key || exit 1; done \
+ && wget -q https://www.php.net/distributions/php-keyring.gpg -O /tmp/keys/php-keyring.gpg \
+ && wget -q https://ftp.gnu.org/gnu/gnu-keyring.gpg -O /tmp/keys/gnu-keyring.gpg \
+ && gpg --batch --import /tmp/keys/nginx-*.key /tmp/keys/php-keyring.gpg \
+# gnu-keyring.gpg holds hundreds of keys; one broken key must not fail the build (verify_sig stays strict)
+ && { gpg --batch --import /tmp/keys/gnu-keyring.gpg || true; } \
+# Machine-readable status output (VALIDSIG <fpr> ... <primary-fpr>) instead of parsing human text,
+# which is not stable across GnuPG versions (Alpine 3.25 ships GnuPG 2.5)
  && verify_sig() { \
-      FPR="$(LANG=C gpg --verify "$1" "$2" 2>&1 | sed -n 's#Primary key fingerprint: \(.*\)#\1#p' | tr -d ' ')"; \
-      if [ -z "$FPR" ]; then echo "Warning! Invalid GPG signature for $2!"; return 1; fi; \
+      FPR="$(gpg --batch --status-fd 1 --verify "$1" "$2" 2>/tmp/gpg-verify.log | awk '$2 == "VALIDSIG" { print $NF }')"; \
+      if [ -z "$FPR" ]; then echo "Warning! Invalid GPG signature for $2!"; cat /tmp/gpg-verify.log; return 1; fi; \
       case " $3 " in *" $FPR "*) echo "Signature OK for $2 ($FPR)";; *) echo "Warning! Unexpected GPG key $FPR for $2!"; return 1;; esac; \
     } \
  && verify_sig /tmp/nginx-${NGINX_VER}.tar.gz.asc /tmp/nginx-${NGINX_VER}.tar.gz "${GPG_nginx}" \
